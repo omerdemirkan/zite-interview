@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Niteshift setup for the zite-interview Next.js + Prisma (SQLite) app.
+# Safe to rerun: installs only when node_modules is missing or older than the lockfile,
+# and seeds only when the database has no products (the seed wipes all tables first).
+set -euo pipefail
+
+cd "${NITESHIFT_CHECKOUT_ROOT:-/root/workspace}/zite-interview"
+
+# .env is tracked, but keep a fallback in case it is ever removed.
+[ -f .env ] || cp .env.example .env
+
+if [ ! -d node_modules ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then
+  npm install --no-audit --no-fund
+fi
+
+# Generates the Prisma client and creates/updates prisma/dev.db (gitignored).
+npx prisma db push --skip-generate >/dev/null
+npx prisma generate >/dev/null
+
+product_count=$(node -e '
+const { PrismaClient } = require("@prisma/client");
+const p = new PrismaClient();
+p.product.count().then(c => { console.log(c); return p.$disconnect(); })
+  .catch(() => { console.log(0); process.exit(0); });
+')
+
+if [ "${product_count:-0}" -eq 0 ]; then
+  echo "Seeding database (200k products, ~30s)..."
+  npm run db:seed
+else
+  echo "Database already seeded (${product_count} products); skipping seed."
+fi
